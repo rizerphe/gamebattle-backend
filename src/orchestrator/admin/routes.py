@@ -1,6 +1,8 @@
 """Admin student roster: one request for games, stats, and Firebase profiles."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -29,4 +31,33 @@ async def list_admin_students(
     return [
         replace(row, photo=avatar_href(request, row.id)) if row.photo else row
         for row in rows
+    ]
+
+
+@dataclass(frozen=True)
+class SearchMatch:
+    path: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    game: UUID
+    game_name: str | None
+    matches: list[SearchMatch]
+
+
+@router.get("/search")
+async def search_games(
+    q: str, store: StoreDep, _admin: AdminRequired
+) -> list[SearchHit]:
+    """Games whose latest saved files contain ``q``, ignoring case."""
+
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(400, "query too short")
+    return [
+        SearchHit(game, name, [SearchMatch(*match) for match in matches])
+        for game, name, matches in await store.search_files(query)
     ]

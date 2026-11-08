@@ -68,6 +68,42 @@ class Store:
             key=lambda game: (game.name is None, (game.name or "").casefold(), game.id),
         )
 
+    async def search_files(
+        self, query: str, *, per_game: int = 20
+    ) -> list[tuple[UUID, str | None, list[tuple[str, int, str]]]]:
+        """Case-insensitive substring search in every game's latest saved files.
+
+        Returns ``(game, name, [(path, line, text)])`` for each game with a
+        match, named games first as in ``list_games``. Drafts are not searched.
+        """
+
+        needle = query.casefold()
+        latest = await self.db.snapshots.aggregate(
+            [
+                {"$sort": {"number": -1}},
+                {"$group": {"_id": "$player", "files": {"$first": "$files"}}},
+            ]
+        )
+        found: dict[UUID, list[tuple[str, int, str]]] = {}
+        async for document in latest:
+            matches: list[tuple[str, int, str]] = []
+            for file in sorted(document["files"], key=lambda f: f["path"]):
+                content = file.get("saved_content")
+                if content is None:
+                    continue
+                text = bytes(content).decode("utf-8", errors="replace")
+                if needle not in text.casefold():
+                    continue
+                for number, line in enumerate(text.splitlines(), start=1):
+                    if needle in line.casefold():
+                        matches.append((file["path"], number, line.strip()[:300]))
+                if len(matches) >= per_game:
+                    break
+            if matches:
+                found[document["_id"]] = matches[:per_game]
+        games = await self.list_games()
+        return [(game.id, game.name, found[game.id]) for game in games if game.id in found]
+
     async def game_files(self, game_id: UUID) -> GameFiles:
         """Anyone's files. An id nobody has used is ``Missing``."""
 

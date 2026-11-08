@@ -45,6 +45,16 @@ class MongoSessions:
         cursor = self._sessions.find({"player": player}).sort("started_at", ASCENDING)
         return [_load(doc) for doc in await cursor.to_list()]
 
+    async def recent_of_kinds(self, kinds: list[str], limit: int) -> list[Session]:
+        """The newest ``limit`` sessions of these kinds, newest first."""
+
+        cursor = (
+            self._sessions.find({"kind": {"$in": kinds}})
+            .sort("started_at", -1)
+            .limit(limit)
+        )
+        return [_load(doc) for doc in await cursor.to_list()]
+
     async def unclosed_for_player(self, player: UUID) -> list[Session]:
         cursor = self._sessions.find({"player": player, "closed_at": None}).sort(
             "started_at", ASCENDING

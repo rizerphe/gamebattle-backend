@@ -5,6 +5,7 @@ ticket, and the browser attaches to the terminal service at
 ``/sessions/{id}/attach?ticket=``.
 """
 
+import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -61,6 +62,25 @@ async def create_session(
         ) from error
     except TerminalError as error:
         raise _terminal_error(error) from error
+
+
+@router.get("")
+async def list_runs(
+    sessions: SessionsDep, _admin: AdminRequired, limit: int = 200
+) -> list[Session]:
+    """Newest first: players running their own game and admins running others'."""
+
+    recent = await sessions.records.recent_of_kinds(
+        ["test", "admin"], max(1, min(limit, 500))
+    )
+
+    async def enriched(session: Session) -> Session:
+        try:
+            return await enrich_session(sessions.terminals, session)
+        except TerminalError:
+            return session
+
+    return list(await asyncio.gather(*(enriched(s) for s in recent)))
 
 
 @router.get("/{session_id}")
