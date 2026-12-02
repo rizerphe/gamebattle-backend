@@ -25,8 +25,17 @@ async def enrich_sessions(
     items = list(sessions)
     if not items:
         return []
-    return list(
-        await asyncio.gather(
-            *(enrich_session(terminals, session) for session in items)
-        )
+    return await gather_limited(
+        [enrich_session(terminals, session) for session in items]
     )
+
+
+async def gather_limited(coroutines: list, limit: int = 16) -> list:
+    """Like asyncio.gather, but with bounded concurrency so the HTTP pool isn't exhausted."""
+    semaphore = asyncio.Semaphore(limit)
+
+    async def run(coroutine):
+        async with semaphore:
+            return await coroutine
+
+    return list(await asyncio.gather(*(run(c) for c in coroutines)))

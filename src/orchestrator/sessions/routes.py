@@ -5,7 +5,6 @@ ticket, and the browser attaches to the terminal service at
 ``/sessions/{id}/attach?ticket=``.
 """
 
-import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -24,7 +23,7 @@ from orchestrator.sessions.models import (
     Ticket,
     for_viewer,
 )
-from orchestrator.sessions.recording import enrich_session
+from orchestrator.sessions.recording import enrich_session, gather_limited
 from orchestrator.sessions.service import PastSnapshot, Sessions, TooManySessions
 from orchestrator.store import Missing
 from orchestrator.terminal_client import TerminalError
@@ -80,7 +79,7 @@ async def list_runs(
         except TerminalError:
             return session
 
-    return list(await asyncio.gather(*(enriched(s) for s in recent)))
+    return await gather_limited([enriched(s) for s in recent])
 
 
 @router.get("/{session_id}")

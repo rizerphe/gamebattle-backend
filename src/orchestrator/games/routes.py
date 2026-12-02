@@ -1,4 +1,3 @@
-import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -10,7 +9,7 @@ from orchestrator.dependencies import SessionsDep, StoreDep
 from orchestrator.files.models import NoEntrypoint
 from orchestrator.games.models import Game
 from orchestrator.sessions.models import Session
-from orchestrator.sessions.recording import enrich_session
+from orchestrator.sessions.recording import enrich_session, gather_limited
 from orchestrator.sessions.routes import _terminal_error
 from orchestrator.store import Missing
 from orchestrator.terminal_client import TerminalError
@@ -66,7 +65,7 @@ async def own_sessions(
         except TerminalError:
             return session  # no recording available; listed with zero length
 
-    return list(await asyncio.gather(*(enriched(session) for session in own)))
+    return await gather_limited([enriched(session) for session in own])
 
 
 @router.post("/games/{game_id}/sessions", status_code=201)

@@ -69,7 +69,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with (
-            httpx.AsyncClient() as http,
+            httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, pool=60.0),
+                limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            ) as http,
             AsyncMongoClient(config.mongo_url, uuidRepresentation="standard") as mongo,
         ):
             db = mongo[config.mongo_database]
