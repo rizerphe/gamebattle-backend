@@ -82,12 +82,13 @@ async def rows(comparisons: Comparisons) -> list[FairnessRow]:
         comparisons,
         {c.player for c in rated} | {s.game for s in sessions.values()},
     )
+    publishers = set(await comparisons.store.published_game_ids())
     found: list[FairnessRow] = []
     for comparison in rated:
         if comparison.rating is None:
             continue
         sides = exited_sides(comparison, sessions)
-        counted = rating_counts(comparison, sessions)
+        counted = rating_counts(comparison, sessions, publishers)
         for index, side in enumerate(sides):
             flagged = side_is_flagged(side)
             for session in side:
@@ -130,6 +131,7 @@ async def activity(comparisons: Comparisons) -> list[RatedActivity]:
         comparisons,
         {c.player for c in rated} | {s.game for s in sessions.values()},
     )
+    publishers = set(await comparisons.store.published_game_ids())
     entries = []
     for comparison in rated:
         if comparison.rating is None:
@@ -146,7 +148,7 @@ async def activity(comparisons: Comparisons) -> list[RatedActivity]:
                 started_at=comparison.started_at,
                 rated_at=comparison.rated_at,
                 rating=comparison.rating,
-                counted=rating_counts(comparison, sessions),
+                counted=rating_counts(comparison, sessions, publishers),
                 by_teacher=comparison.voter_role == "teacher",
                 confirmed_warning=comparison.confirmed_warning,
                 game_names=(names[0], names[1]),

@@ -251,7 +251,8 @@ class Comparisons:
 
         A student's rating counts when, on each side, at least one exited
         session of the rated game was not judged too short. A teacher's rating
-        always counts. Ratings by ``exclude_players`` are skipped.
+        always counts. A student's also needs a published game of their own.
+        Ratings by ``exclude_players`` are skipped.
         """
 
         rated = await self.records.list_rated()
@@ -261,11 +262,12 @@ class Comparisons:
             for side in comparison.sessions
             for session_id in side
         )
+        publishers = set(await self.store.published_game_ids())
         tables: dict[Role, dict[UUID, Standing]] = {role: {} for role in ROLES}
         for comparison in rated:
             if comparison.player in exclude_players or comparison.rating is None:
                 continue
-            if not rating_counts(comparison, sessions):
+            if not rating_counts(comparison, sessions, publishers):
                 continue
             table = tables[comparison.voter_role]
             left = sessions[comparison.sessions[0][-1]].game
@@ -569,11 +571,16 @@ def _rated_game(game_id: UUID, standing: GameStanding | None) -> RatedGame:
     )
 
 
-def rating_counts(comparison: Comparison, sessions: dict[UUID, Session]) -> bool:
-    """Whether a rating moves Elo. Teachers' ratings always do; students' need fair play."""
+def rating_counts(
+    comparison: Comparison, sessions: dict[UUID, Session], publishers: Collection[UUID]
+) -> bool:
+    """Whether a rating moves Elo. Teachers' ratings always do; students' need
+    fair play and a published game of their own (``publishers``)."""
 
     if comparison.voter_role == "teacher":
         return True
+    if comparison.player not in publishers:
+        return False
     return all(side_counts(side) for side in exited_sides(comparison, sessions))
 
 

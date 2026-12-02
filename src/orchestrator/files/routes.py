@@ -12,7 +12,7 @@ from fastapi.responses import Response
 
 from orchestrator.access import EditRequired
 from orchestrator.auth import AdminRequired
-from orchestrator.dependencies import PlayerDep, StoreDep
+from orchestrator.dependencies import ComparisonsDep, PlayerDep, StoreDep
 from orchestrator.files.models import (
     DirtySnapshot,
     GameFile,
@@ -98,22 +98,32 @@ async def read_published(
 
 @router.post("/games/{game_id}/publish")
 async def publish(
-    game_id: UUID, body: Publish, store: StoreDep, _admin: AdminRequired
+    game_id: UUID,
+    body: Publish,
+    store: StoreDep,
+    comparisons: ComparisonsDep,
+    _admin: AdminRequired,
 ) -> Snapshot:
     files = await _game_files(store, game_id)
     try:
         await files.publish(body.snapshot_id)
-        return await files.get_snapshot("published")
+        snapshot = await files.get_snapshot("published")
     except KeyError as error:
         raise HTTPException(404, "snapshot not found") from error
     except DirtySnapshot as error:
         raise HTTPException(400, "snapshot is not clean") from error
+    # Their earlier ratings now count towards Elo.
+    await comparisons.rebuild_ratings()
+    return snapshot
 
 
 @router.delete("/games/{game_id}/publish", status_code=204)
-async def unpublish(game_id: UUID, store: StoreDep, _admin: AdminRequired) -> Response:
+async def unpublish(
+    game_id: UUID, store: StoreDep, comparisons: ComparisonsDep, _admin: AdminRequired
+) -> Response:
     files = await _game_files(store, game_id)
     await files.unpublish()
+    await comparisons.rebuild_ratings()
     return Response(status_code=204)
 
 

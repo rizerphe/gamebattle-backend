@@ -16,6 +16,8 @@ class PlayerInfo:
     id: UUID
     admin: bool
     allowed: bool
+    # Whether this player's ratings count: admins, and owners of a published game.
+    can_rate: bool
 
 
 @router.get("/player")
@@ -23,7 +25,12 @@ async def read_player(store: StoreDep, caller: IdentifiedDep) -> PlayerInfo:
     player = store.player(caller.owner)
     if caller.allowed:
         await _link_account(store, player.id, caller.owner)
-    return PlayerInfo(id=player.id, admin=caller.admin, allowed=caller.allowed)
+    can_rate = caller.allowed and (
+        caller.admin or player.id in await store.published_game_ids()
+    )
+    return PlayerInfo(
+        id=player.id, admin=caller.admin, allowed=caller.allowed, can_rate=can_rate
+    )
 
 
 async def _link_account(store: StoreDep, player_id: UUID, uid: str) -> None:
