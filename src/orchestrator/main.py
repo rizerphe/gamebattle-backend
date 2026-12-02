@@ -104,6 +104,8 @@ def create_app() -> FastAPI:
                 fairness=FairnessChecks(store, terminals, llm),
                 assessor=app.state.assessor,
             )
+            # Ratings kept from before teacher and student Elo were separate are rebuilt.
+            await app.state.comparisons.rebuild_ratings()
             app.state.stats = StatsService(db, app.state.comparisons)
             app.state.users = FirebaseUsers(
                 config.firebase_credentials, config.firebase_project_id, http

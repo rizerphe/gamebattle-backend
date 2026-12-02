@@ -78,14 +78,14 @@ class Store:
         """
 
         needle = query.casefold()
-        latest = await self.db.snapshots.aggregate(
-            [
-                {"$sort": {"number": -1}},
-                {"$group": {"_id": "$player", "files": {"$first": "$files"}}},
-            ]
-        )
         found: dict[UUID, list[tuple[str, int, str]]] = {}
-        async for document in latest:
+        # One indexed lookup per game; sorting every snapshot would exceed Mongo's memory limit.
+        for player_id in await self.db.snapshots.distinct("player"):
+            document = await self.db.snapshots.find_one(
+                {"player": player_id}, {"files": 1}, sort=[("number", -1)]
+            )
+            if document is None:
+                continue
             matches: list[tuple[str, int, str]] = []
             for file in sorted(document["files"], key=lambda f: f["path"]):
                 content = file.get("saved_content")
@@ -100,7 +100,7 @@ class Store:
                 if len(matches) >= per_game:
                     break
             if matches:
-                found[document["_id"]] = matches[:per_game]
+                found[player_id] = matches[:per_game]
         games = await self.list_games()
         return [(game.id, game.name, found[game.id]) for game in games if game.id in found]
 

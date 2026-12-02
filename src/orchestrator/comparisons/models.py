@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
+from orchestrator.comparisons.scoring import Role
+
 ComparisonPhase = Literal["running", "awaiting_rating", "rated", "abandoned"]
 
 
@@ -26,6 +28,9 @@ class Comparison:
     # fairness warning. Both are set with ``rating``.
     rated_at: float | None = None
     confirmed_warning: bool = False
+    # Who rated it. A teacher's rating always counts, whatever the fairness
+    # verdicts say. Ratings stored before roles existed are students'.
+    voter_role: Role = "student"
 
 
 @dataclass(frozen=True)
@@ -42,20 +47,33 @@ class ComparisonView:
 
 @dataclass(frozen=True)
 class RankedGame:
-    """Server-side only: the game id never reaches a player."""
+    """Server-side only: the game id never reaches a player.
+
+    ``score`` is the leaderboard score, on the Elo scale and ``place`` its rank; both are
+    ``None`` for a game with neither Elo.
+    """
 
     game_id: UUID
     name: str | None
-    score: float
-    plays: int
+    teacher_elo: float | None
+    student_elo: float | None
+    teacher_plays: int
+    student_plays: int
+    score: float | None
+    place: int | None
 
 
 @dataclass(frozen=True)
 class LeaderboardEntry:
-    """What the leaderboard shows. ``own`` marks the viewer's game; there is no id."""
+    """What the leaderboard shows. ``own`` marks the viewer's game; there is no id.
+
+    A game with ``score`` of ``None`` is not rated yet and comes last.
+    """
 
     name: str | None
-    score: float
+    teacher_elo: float | None
+    student_elo: float | None
+    score: float | None
     times_played: int
     own: bool
 

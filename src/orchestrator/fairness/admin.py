@@ -9,8 +9,8 @@ never listed, because everything here starts from rated comparisons.
 from dataclasses import dataclass
 from uuid import UUID
 
-from orchestrator.comparisons.service import Comparisons, exited_sides
-from orchestrator.fairness.verdicts import Effective, effective, side_counts, side_is_flagged
+from orchestrator.comparisons.service import Comparisons, exited_sides, rating_counts
+from orchestrator.fairness.verdicts import Effective, effective, side_is_flagged
 from orchestrator.sessions.models import FairnessOverride
 
 
@@ -27,6 +27,7 @@ class FairnessRow:
     rated_at: float | None
     rating: float
     counted: bool
+    by_teacher: bool
     confirmed_warning: bool
     duration: float | None
     status: str | None
@@ -45,6 +46,7 @@ class RatedActivity:
     rated_at: float | None
     rating: float
     counted: bool
+    by_teacher: bool
     confirmed_warning: bool
     game_names: tuple[str | None, str | None]
 
@@ -85,7 +87,7 @@ async def rows(comparisons: Comparisons) -> list[FairnessRow]:
         if comparison.rating is None:
             continue
         sides = exited_sides(comparison, sessions)
-        counted = all(side_counts(side) for side in sides)
+        counted = rating_counts(comparison, sessions)
         for index, side in enumerate(sides):
             flagged = side_is_flagged(side)
             for session in side:
@@ -106,6 +108,7 @@ async def rows(comparisons: Comparisons) -> list[FairnessRow]:
                         rated_at=comparison.rated_at,
                         rating=comparison.rating,
                         counted=counted,
+                        by_teacher=comparison.voter_role == "teacher",
                         confirmed_warning=comparison.confirmed_warning,
                         duration=fairness.duration if fairness else None,
                         status=fairness.status if fairness else None,
@@ -131,7 +134,6 @@ async def activity(comparisons: Comparisons) -> list[RatedActivity]:
     for comparison in rated:
         if comparison.rating is None:
             continue
-        sides = exited_sides(comparison, sessions)
         names = tuple(
             _text(profiles.get(sessions[side[-1]].game), "name")
             for side in comparison.sessions
@@ -144,7 +146,8 @@ async def activity(comparisons: Comparisons) -> list[RatedActivity]:
                 started_at=comparison.started_at,
                 rated_at=comparison.rated_at,
                 rating=comparison.rating,
-                counted=all(side_counts(side) for side in sides),
+                counted=rating_counts(comparison, sessions),
+                by_teacher=comparison.voter_role == "teacher",
                 confirmed_warning=comparison.confirmed_warning,
                 game_names=(names[0], names[1]),
             )
@@ -155,10 +158,21 @@ async def activity(comparisons: Comparisons) -> list[RatedActivity]:
 async def hypothetical(
     comparisons: Comparisons, exclude_players: set[UUID]
 ) -> list[HypotheticalEntry]:
-    """The leaderboard as it would be without these players' ratings."""
+    """Student Elo as it would be without these players' ratings.
 
-    current = await comparisons.ratings.all_plays()
-    without = await comparisons.compute_ratings(exclude_players)
+    Teacher Elo is left out: it is meant to be set by teachers, not trimmed.
+    """
+
+    current = {
+        game: standing.student
+        for game, standing in (await comparisons.ratings.all()).items()
+        if standing.student is not None
+    }
+    without = {
+        game: standing.student
+        for game, standing in (await comparisons.compute_ratings(exclude_players)).items()
+        if standing.student is not None
+    }
     profiles = await _profiles(comparisons, set(current) | set(without))
     entries = []
     for game_id in current.keys() | without.keys():
@@ -168,9 +182,9 @@ async def hypothetical(
             HypotheticalEntry(
                 game_id=game_id,
                 name=_text(profiles.get(game_id), "name"),
-                current_score=now[0] if now else None,
-                hypothetical_score=then[0] if then else None,
-                delta=(then[0] if then else 1000.0) - (now[0] if now else 1000.0),
+                current_score=now.elo if now else None,
+                hypothetical_score=then.elo if then else None,
+                delta=(then.elo if then else 1000.0) - (now.elo if now else 1000.0),
                 owned_by_excluded=game_id in exclude_players,
             )
         )

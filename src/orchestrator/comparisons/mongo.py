@@ -2,7 +2,8 @@
 
 A comparison document keeps the two session lists, the rating once it is
 accepted, and the sessions already observed to have exited on their own. Elo
-for a game is one document in ``ratings``, created by its first counted vote.
+for a game is one document in ``ratings`` holding one entry per role (teacher,
+student), created by that role's first counted vote.
 """
 
 from typing import Any
@@ -11,8 +12,8 @@ from uuid import UUID
 from pymongo import ASCENDING, DESCENDING
 from pymongo.asynchronous.database import AsyncDatabase
 
-from orchestrator.comparisons.models import Comparison, RankedGame
-from orchestrator.comparisons.pairing import INITIAL_ELO
+from orchestrator.comparisons.models import Comparison
+from orchestrator.comparisons.scoring import ROLES, GameStanding, Role, Standing, Standings
 from orchestrator.sessions.mongo import MongoSessions
 
 
@@ -85,7 +86,12 @@ class MongoComparisons:
         return found
 
     async def record_rating(
-        self, comparison_id: UUID, score: float, rated_at: float, confirmed_warning: bool
+        self,
+        comparison_id: UUID,
+        score: float,
+        rated_at: float,
+        confirmed_warning: bool,
+        voter_role: Role,
     ) -> bool:
         """Store the rating if it is still unset. False when another request won."""
 
@@ -96,6 +102,7 @@ class MongoComparisons:
                     "rating": score,
                     "rated_at": rated_at,
                     "confirmed_warning": confirmed_warning,
+                    "voter_role": voter_role,
                 }
             },
         )
@@ -117,46 +124,60 @@ class MongoRatings:
         self._ratings = db.ratings
         self._players = db.players
 
-    async def get(self, game_id: UUID) -> tuple[float, int]:
+    async def get(self, game_id: UUID) -> GameStanding:
         found = await self._ratings.find_one({"_id": game_id})
-        if found is None:
-            return INITIAL_ELO, 0
-        return float(found["elo"]), int(found["plays"])
+        return _standing(found) if found else GameStanding()
 
-    async def all_plays(self) -> dict[UUID, tuple[float, int]]:
+    async def all(self) -> Standings:
         rows = await self._ratings.find({}).to_list()
-        return {row["_id"]: (float(row["elo"]), int(row["plays"])) for row in rows}
+        return {row["_id"]: _standing(row) for row in rows}
 
-    async def replace(self, table: dict[UUID, tuple[float, int]]) -> None:
-        """Make ``table`` the ratings: upsert every row, then drop the rest."""
+    async def replace(self, table: Standings) -> None:
+        """Make ``table`` the ratings: replace every row, then drop the rest."""
 
-        for game_id, (elo, plays) in table.items():
-            await self._ratings.update_one(
-                {"_id": game_id}, {"$set": {"elo": elo, "plays": plays}}, upsert=True
-            )
+        for game_id, standing in table.items():
+            document: dict[str, Any] = {"_id": game_id}
+            for role in ROLES:
+                entry = standing.of(role)
+                if entry is not None:
+                    document[role] = {"elo": entry.elo, "plays": entry.plays}
+            await self._ratings.replace_one({"_id": game_id}, document, upsert=True)
         await self._ratings.delete_many({"_id": {"$nin": list(table)}})
 
-    async def ranking(self) -> list[RankedGame]:
-        rows = await self._ratings.find({"plays": {"$gt": 0}}).to_list()
-        if not rows:
-            return []
-        players = await self._players.find({"_id": {"$in": [row["_id"] for row in rows]}}).to_list()
-        names = {
+    async def names(self, game_ids: list[UUID]) -> dict[UUID, str | None]:
+        players = await self._players.find({"_id": {"$in": game_ids}}).to_list()
+        return {
             document["_id"]: document.get("name")
             if isinstance(document.get("name"), str)
             else None
             for document in players
         }
-        entries = [
-            RankedGame(
-                game_id=row["_id"],
-                name=names.get(row["_id"]),
-                score=float(row["elo"]),
-                plays=int(row["plays"]),
-            )
-            for row in rows
-        ]
-        return sorted(entries, key=lambda entry: (-entry.score, entry.name or ""))
+
+
+class StoredTeacherScores:
+    """Teacher standings from the Elo the comparisons produced. The default ``TeacherScores``."""
+
+    def __init__(self, ratings: MongoRatings):
+        self._ratings = ratings
+
+    async def load(self) -> dict[UUID, Standing]:
+        return {
+            game: standing.teacher
+            for game, standing in (await self._ratings.all()).items()
+            if standing.teacher is not None
+        }
+
+
+def _standing(row: dict[str, Any]) -> GameStanding:
+    """Rows written before roles existed have no role entries and count as unrated."""
+
+    def entry(role: Role) -> Standing | None:
+        value = row.get(role)
+        if not isinstance(value, dict):
+            return None
+        return Standing(float(value["elo"]), int(value["plays"]))
+
+    return GameStanding(teacher=entry("teacher"), student=entry("student"))
 
 
 def _dump(comparison: Comparison) -> dict[str, Any]:
@@ -170,6 +191,7 @@ def _dump(comparison: Comparison) -> dict[str, Any]:
         "abandoned": comparison.abandoned,
         "rated_at": comparison.rated_at,
         "confirmed_warning": comparison.confirmed_warning,
+        "voter_role": comparison.voter_role,
     }
 
 
@@ -185,4 +207,5 @@ def _load(document: dict[str, Any]) -> Comparison:
         abandoned=bool(document.get("abandoned", False)),
         rated_at=document["rated_at"],
         confirmed_warning=document["confirmed_warning"],
+        voter_role="teacher" if document.get("voter_role") == "teacher" else "student",
     )

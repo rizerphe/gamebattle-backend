@@ -167,14 +167,18 @@ async def rate(
     comparison_id: UUID,
     body: Rate,
     comparisons: ComparisonsDep,
-    owner: Owner,
+    caller: CallerDep,
     _compare: CompareRequired,
 ) -> ComparisonView:
     if not math.isfinite(body.score) or not 0 <= body.score <= 1:
         raise HTTPException(400, "invalid rating")
     try:
         comparison = await comparisons.rate(
-            owner, comparison_id, body.score, body.confirmed
+            caller.owner,
+            comparison_id,
+            body.score,
+            body.confirmed,
+            "teacher" if caller.admin else "student",
         )
     except Unfinished as error:
         raise HTTPException(409, "games have not finished") from error

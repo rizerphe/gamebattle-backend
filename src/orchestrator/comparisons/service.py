@@ -10,6 +10,7 @@ import asyncio
 import random
 import time
 from collections.abc import Collection
+from dataclasses import replace
 from uuid import UUID, uuid4
 
 from orchestrator.comparisons.models import (
@@ -21,13 +22,22 @@ from orchestrator.comparisons.models import (
     LeaderboardEntry,
     RankedGame,
 )
-from orchestrator.comparisons.mongo import MongoComparisons, MongoRatings
+from orchestrator.comparisons.mongo import MongoComparisons, MongoRatings, StoredTeacherScores
 from orchestrator.comparisons.pairing import (
     INITIAL_ELO,
     RatedGame,
     choose_opponent,
     choose_pair,
     updated_elos,
+)
+from orchestrator.comparisons.scoring import (
+    ROLES,
+    GameStanding,
+    Role,
+    Standing,
+    Standings,
+    TeacherScores,
+    combined_scores,
 )
 from orchestrator.fairness.service import FairnessChecks
 from orchestrator.fairness.verdicts import side_counts, side_is_flagged
@@ -68,11 +78,14 @@ class Comparisons:
         notifier: Notifier | None = None,
         fairness: FairnessChecks | None = None,
         assessor: ReportAssessor | None = None,
+        teacher_scores: TeacherScores | None = None,
     ):
         self.store = store
         self.sessions = sessions
         self.records = MongoComparisons(store.db)
         self.ratings = MongoRatings(store.db)
+        # The one place teacher scores enter. Pass another source to replace them.
+        self.teacher_scores: TeacherScores = teacher_scores or StoredTeacherScores(self.ratings)
         self.reports = MongoReports(store.db, notifier, assessor)
         self.rng = rng or random.Random()
         self.fairness = fairness
@@ -186,13 +199,19 @@ class Comparisons:
         return await self.observe(comparison)
 
     async def rate(
-        self, owner: str, comparison_id: UUID, score: float, confirmed: bool = False
+        self,
+        owner: str,
+        comparison_id: UUID,
+        score: float,
+        confirmed: bool = False,
+        role: Role = "student",
     ) -> Comparison:
         """Accept a rating once both sides have exited and their fairness checks are in.
 
         A side whose best session still looks under-played needs ``confirmed``
         (``NeedsConfirmation`` otherwise). Elo is then rebuilt, because whether
-        a rating counts depends on those verdicts.
+        a rating counts depends on those verdicts. A teacher's rating counts
+        regardless of them, though the warning still applies.
         """
 
         comparison = await self.get(owner, comparison_id)
@@ -215,7 +234,7 @@ class Comparisons:
         if warned and not confirmed:
             raise NeedsConfirmation
         if not await self.records.record_rating(
-            comparison.id, score, time.time(), warned and confirmed
+            comparison.id, score, time.time(), warned and confirmed, role
         ):
             stored = await self.records.get(comparison.id)
             if stored is None:
@@ -227,13 +246,12 @@ class Comparisons:
             raise Missing(comparison_id)
         return stored
 
-    async def compute_ratings(
-        self, exclude_players: Collection[UUID] = ()
-    ) -> dict[UUID, tuple[float, int]]:
-        """Elo and plays from replaying every counted rating, oldest first.
+    async def compute_ratings(self, exclude_players: Collection[UUID] = ()) -> Standings:
+        """Elo and plays per role from replaying every counted rating, oldest first.
 
-        A rating counts when, on each side, at least one exited session of the
-        rated game was not judged too short. Ratings by ``exclude_players`` are skipped.
+        A student's rating counts when, on each side, at least one exited
+        session of the rated game was not judged too short. A teacher's rating
+        always counts. Ratings by ``exclude_players`` are skipped.
         """
 
         rated = await self.records.list_rated()
@@ -243,21 +261,28 @@ class Comparisons:
             for side in comparison.sessions
             for session_id in side
         )
-        table: dict[UUID, tuple[float, int]] = {}
+        tables: dict[Role, dict[UUID, Standing]] = {role: {} for role in ROLES}
         for comparison in rated:
             if comparison.player in exclude_players or comparison.rating is None:
                 continue
-            sides = exited_sides(comparison, sessions)
-            if not all(side_counts(side) for side in sides):
+            if not rating_counts(comparison, sessions):
                 continue
+            table = tables[comparison.voter_role]
             left = sessions[comparison.sessions[0][-1]].game
             right = sessions[comparison.sessions[1][-1]].game
-            elo_left, plays_left = table.get(left, (INITIAL_ELO, 0))
-            elo_right, plays_right = table.get(right, (INITIAL_ELO, 0))
-            new_left, new_right = updated_elos(elo_left, elo_right, comparison.rating)
-            table[left] = (new_left, plays_left + 1)
-            table[right] = (new_right, plays_right + 1)
-        return table
+            before_left = table.get(left, Standing(INITIAL_ELO))
+            before_right = table.get(right, Standing(INITIAL_ELO))
+            new_left, new_right = updated_elos(
+                before_left.elo, before_right.elo, comparison.rating
+            )
+            table[left] = Standing(new_left, before_left.plays + 1)
+            table[right] = Standing(new_right, before_right.plays + 1)
+        return {
+            game: GameStanding(
+                teacher=tables["teacher"].get(game), student=tables["student"].get(game)
+            )
+            for game in tables["teacher"].keys() | tables["student"].keys()
+        }
 
     async def rebuild_ratings(self) -> None:
         async with self._rebuild_lock:
@@ -268,10 +293,65 @@ class Comparisons:
 
         await self.records.abandon_open()
 
-    async def ranking(self) -> list[RankedGame]:
-        """Every rated game, best first. Ids stay server-side."""
+    async def standings(self) -> Standings:
+        """Teacher and student standing of every rated game.
 
-        return await self.ratings.ranking()
+        Teacher standings come from ``teacher_scores``; students' from stored Elo.
+        """
+
+        students = {
+            game: standing.student
+            for game, standing in (await self.ratings.all()).items()
+            if standing.student is not None
+        }
+        teachers = await self.teacher_scores.load()
+        return {
+            game: GameStanding(teacher=teachers.get(game), student=students.get(game))
+            for game in teachers.keys() | students.keys()
+        }
+
+    async def ranking(self) -> list[RankedGame]:
+        """Every published or rated game, best first, unrated games last. Ids stay server-side."""
+
+        standings = await self.standings()
+        scores = combined_scores(
+            {g: s.teacher for g, s in standings.items() if s.teacher is not None},
+            {g: s.student for g, s in standings.items() if s.student is not None},
+        )
+        ids = set(await self.store.published_game_ids()) | standings.keys()
+        names = await self.ratings.names(list(ids))
+        rows = []
+        for game in ids:
+            standing = standings.get(game, GameStanding())
+            teacher, student = standing.teacher, standing.student
+            rows.append(
+                RankedGame(
+                    game_id=game,
+                    name=names.get(game),
+                    teacher_elo=teacher.elo if teacher else None,
+                    student_elo=student.elo if student else None,
+                    teacher_plays=teacher.plays if teacher else 0,
+                    student_plays=student.plays if student else 0,
+                    score=scores.get(game),
+                    place=None,
+                )
+            )
+        rows.sort(
+            key=lambda row: (
+                row.score is None,
+                -(row.score or 0),
+                row.name or "",
+                str(row.game_id),
+            )
+        )
+        rated = 0
+        placed = []
+        for row in rows:
+            if row.score is not None:
+                rated += 1
+                row = replace(row, place=rated)
+            placed.append(row)
+        return placed
 
     async def leaderboard(self, viewer: UUID | None) -> list[LeaderboardEntry]:
         """The public view: no ids, with the viewer's own game flagged."""
@@ -279,8 +359,10 @@ class Comparisons:
         return [
             LeaderboardEntry(
                 name=game.name,
+                teacher_elo=game.teacher_elo,
+                student_elo=game.student_elo,
                 score=game.score,
-                times_played=game.plays,
+                times_played=game.teacher_plays + game.student_plays,
                 own=game.game_id == viewer,
             )
             for game in await self.ranking()
@@ -427,13 +509,13 @@ class Comparisons:
         self, player: UUID, exclude: set[UUID], seen: set[UUID]
     ) -> list[RatedGame]:
         ids = await self.store.published_game_ids(seen | exclude | {player})
-        table = await self.ratings.all_plays()
-        return [RatedGame(game_id, *table.get(game_id, (INITIAL_ELO, 0))) for game_id in ids]
+        table = await self.ratings.all()
+        return [_rated_game(game_id, table.get(game_id)) for game_id in ids]
 
     async def _replacement(
         self, player: UUID, other: UUID, reported: UUID
     ) -> RatedGame | None:
-        elo, plays = await self.ratings.get(other)
+        current = _rated_game(other, await self.ratings.get(other))
         broken: set[UUID] = set()
         while True:
             candidates = await self._candidates(
@@ -441,7 +523,7 @@ class Comparisons:
             )
             if not candidates:
                 return None
-            chosen = choose_opponent(RatedGame(other, elo, plays), candidates, self.rng)
+            chosen = choose_opponent(current, candidates, self.rng)
             if await self.store.runnable_snapshot(chosen.id) is not None:
                 return chosen
             broken.add(chosen.id)
@@ -470,6 +552,29 @@ def _activity_phase(
     ):
         return "awaiting_rating"
     return "running"
+
+
+def _rated_game(game_id: UUID, standing: GameStanding | None) -> RatedGame:
+    """Pairing sees one Elo per game: the mean of its role Elos, with all plays counted."""
+
+    entries = [
+        s for s in (standing.teacher, standing.student) if standing and s is not None
+    ]
+    if not entries:
+        return RatedGame(game_id, INITIAL_ELO, 0)
+    return RatedGame(
+        game_id,
+        sum(s.elo for s in entries) / len(entries),
+        sum(s.plays for s in entries),
+    )
+
+
+def rating_counts(comparison: Comparison, sessions: dict[UUID, Session]) -> bool:
+    """Whether a rating moves Elo. Teachers' ratings always do; students' need fair play."""
+
+    if comparison.voter_role == "teacher":
+        return True
+    return all(side_counts(side) for side in exited_sides(comparison, sessions))
 
 
 def exited_sides(

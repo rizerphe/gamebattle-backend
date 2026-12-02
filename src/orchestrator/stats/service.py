@@ -31,11 +31,12 @@ class PlatformStats:
 
 @dataclass(frozen=True)
 class CompetitionStats:
-    """The caller's progress. ``elo`` and ``place`` are unset until their game is rated."""
+    """The caller's progress. The Elos and ``place`` are unset until their game is rated."""
 
     accumulation: int
     required_accumulation: int
-    elo: float | None
+    teacher_elo: float | None
+    student_elo: float | None
     place: int | None
     places: int
 
@@ -72,15 +73,14 @@ class StatsService:
         self, player: UUID, required: int
     ) -> CompetitionStats:
         ranking = await self._comparisons.ranking()
-        index = next(
-            (i for i, game in enumerate(ranking) if game.game_id == player), None
-        )
+        own = next((game for game in ranking if game.game_id == player), None)
         return CompetitionStats(
             accumulation=await self._comparisons.records.rated_by(player),
             required_accumulation=required,
-            elo=ranking[index].score if index is not None else None,
-            place=index + 1 if index is not None else None,
-            places=len(ranking),
+            teacher_elo=own.teacher_elo if own else None,
+            student_elo=own.student_elo if own else None,
+            place=own.place if own else None,
+            places=sum(1 for game in ranking if game.place is not None),
         )
 
     async def _platform(self) -> PlatformStats:
