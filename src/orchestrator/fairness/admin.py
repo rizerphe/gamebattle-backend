@@ -1,16 +1,18 @@
 """The teacher's view of fairness: suspicious sessions, activity, and what-ifs.
 
-Only sessions that can still change a result are listed: those on a side whose
-best session is not ``enough``, those a teacher has already judged, and those
-whose check failed (so a broken provider shows up). Test and admin runs are
-never listed, because everything here starts from rated comparisons.
+Only sessions that can still change a result are listed: the best session(s)
+of a side whose best is not ``enough``, those a teacher has already judged, and
+those whose check failed (so a broken provider shows up). Ratings by students
+without a published game are skipped, as they can never move Elo. Test and
+admin runs are never listed, because everything here starts from rated
+comparisons.
 """
 
 from dataclasses import dataclass
 from uuid import UUID
 
 from orchestrator.comparisons.service import Comparisons, exited_sides, rating_counts
-from orchestrator.fairness.verdicts import Effective, effective, side_is_flagged
+from orchestrator.fairness.verdicts import Effective, best, effective, side_is_flagged
 from orchestrator.sessions.models import FairnessOverride
 
 
@@ -89,11 +91,20 @@ async def rows(comparisons: Comparisons) -> list[FairnessRow]:
             continue
         sides = exited_sides(comparison, sessions)
         counted = rating_counts(comparison, sessions, publishers)
+        # A student who has not published a game can't move Elo whatever the
+        # verdicts say, so nothing about their sessions is worth reviewing.
+        if comparison.voter_role != "teacher" and comparison.player not in publishers:
+            continue
         for index, side in enumerate(sides):
             flagged = side_is_flagged(side)
+            side_best = best(side)
             for session in side:
                 failed = session.fairness is not None and session.fairness.verdict is None
-                if not (flagged or session.fairness_override is not None or failed):
+                overridden = session.fairness_override is not None
+                # Of a flagged side only its best session(s) matter; teacher
+                # overrides and failed checks always stay visible.
+                is_best = flagged and effective(session) == side_best
+                if not (is_best or overridden or failed):
                     continue
                 fairness = session.fairness
                 found.append(
