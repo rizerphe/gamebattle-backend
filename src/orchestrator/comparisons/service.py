@@ -559,9 +559,11 @@ def _activity_phase(
 def _rated_game(game_id: UUID, standing: GameStanding | None) -> RatedGame:
     """Pairing sees one Elo per game: the mean of its role Elos, with all plays counted."""
 
-    entries = [
-        s for s in (standing.teacher, standing.student) if standing and s is not None
-    ]
+    entries = (
+        [s for s in (standing.teacher, standing.student) if s is not None]
+        if standing
+        else []
+    )
     if not entries:
         return RatedGame(game_id, INITIAL_ELO, 0)
     return RatedGame(
