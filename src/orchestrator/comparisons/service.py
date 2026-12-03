@@ -98,6 +98,8 @@ class Comparisons:
         existing = await self.records.open_for(player.id)
         if existing is not None:
             return await self.observe(existing), False
+        # No unrated comparison, so no comparison session may still be running.
+        await self.sessions.close_kind(owner, "comparison", "a new comparison started")
         broken: set[UUID] = set()
         while True:
             candidates = await self._candidates(player.id, exclude=broken, minimum=2)

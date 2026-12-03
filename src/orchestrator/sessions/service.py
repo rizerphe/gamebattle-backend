@@ -161,6 +161,15 @@ class Sessions:
         for session in open_of_kind[:excess]:
             await self.stop(session.id, "replaced")
 
+    async def close_kind(self, owner: str, kind: SessionKind, reason: str) -> None:
+        """Stop every unclosed session of ``kind`` the player has."""
+
+        player = self.store.player(owner)
+        async with self._locks[player.id]:
+            for session in await self.records.unclosed_for_player(player.id):
+                if session.kind == kind:
+                    await self.stop(session.id, reason)
+
     async def stop(self, session_id: UUID, reason: str) -> None:
         await self.terminals.terminate(str(session_id), reason)
         await self.records.close(session_id, time.time())
