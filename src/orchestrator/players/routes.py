@@ -7,6 +7,7 @@ from fastapi import APIRouter
 
 from orchestrator.auth import IdentifiedDep
 from orchestrator.dependencies import StoreDep
+from orchestrator.submissions.adopt import adopt_unlinked_game
 
 router = APIRouter()
 
@@ -24,6 +25,7 @@ class PlayerInfo:
 async def read_player(store: StoreDep, caller: IdentifiedDep) -> PlayerInfo:
     player = store.player(caller.owner)
     if caller.allowed:
+        await adopt_unlinked_game(store, caller.owner, caller.email)
         await _link_account(store, player.id, caller.owner)
     can_rate = caller.allowed and (
         caller.admin or player.id in await store.published_game_ids()

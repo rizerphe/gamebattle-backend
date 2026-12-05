@@ -27,6 +27,8 @@ class Caller:
     owner: str
     admin: bool
     allowed: bool = True
+    # Only set when Firebase marks the address verified.
+    email: str | None = None
 
 
 ACCESS_DENIED = "you do not have access to this service"
@@ -51,7 +53,9 @@ def identify_caller(
     settings = request.app.state.settings
     admin = _is_admin(claims, owner, settings.admin_emails)
     allowed = admin or _is_allowed(claims, settings.access_list)
-    return Caller(owner, admin, allowed)
+    email = claims.get("email")
+    verified = email if isinstance(email, str) and claims.get("email_verified") is True else None
+    return Caller(owner, admin, allowed, verified)
 
 
 def identify_optional_caller(
