@@ -69,6 +69,7 @@ class AdminStudent:
     reports_filed: int
     reports_received: int
     admin: bool = False
+    published: bool = False
 
 
 class MissingStudent(Exception):
@@ -248,17 +249,34 @@ async def admin_students(
     ratings = standings if standings is not None else await MongoRatings(store.db).all()
 
     comparisons_made: dict[UUID, int] = defaultdict(int)
+    teachers: set[UUID] = set()
+    participants: dict[UUID, str | None] = {game.id: game.name for game in games}
     for comparison in comparisons:
+        participants.setdefault(comparison.player, None)
+        if comparison.voter_role == "teacher":
+            teachers.add(comparison.player)
         if comparison.rating is not None:
             comparisons_made[comparison.player] += 1
 
     reports_filed: dict[UUID, int] = defaultdict(int)
     reports_received: dict[UUID, int] = defaultdict(int)
     for report in reports:
+        participants.setdefault(report.session.player, None)
         reports_filed[report.session.player] += 1
         reports_received[report.session.game] += 1
 
-    found = await lookup_students(store, users, [game.id for game in games])
+    # Teachers take part without a game, so admins are pulled in by address.
+    if admin_emails:
+        wanted = {email.casefold() for email in admin_emails}
+        for document in await store.db.players.find(
+            {"email": {"$type": "string"}}, {"email": 1}
+        ).to_list():
+            if document["email"].casefold() in wanted:
+                participants.setdefault(document["_id"], None)
+    teachers_known = {email.casefold() for email in admin_emails}
+
+    published = set(await store.published_game_ids())
+    found = await lookup_students(store, users, list(participants))
     profiles = {profile.id: profile for profile in found}
 
     scores = combined_scores(
@@ -269,24 +287,30 @@ async def admin_students(
     places = {game_id: index for index, game_id in enumerate(ranked, start=1)}
 
     rows: list[AdminStudent] = []
-    for game in games:
-        profile = profiles.get(game.id)
-        standing = ratings.get(game.id, GameStanding())
+    for player_id, name in participants.items():
+        profile = profiles.get(player_id)
+        standing = ratings.get(player_id, GameStanding())
         rows.append(
             AdminStudent(
-                id=game.id,
-                game_name=game.name,
+                id=player_id,
+                game_name=name,
                 email=profile.email if profile else None,
                 username=profile.username if profile else None,
                 photo=profile.photo if profile else None,
                 teacher_elo=standing.teacher.elo if standing.teacher else None,
                 student_elo=standing.student.elo if standing.student else None,
-                place=places.get(game.id),
+                place=places.get(player_id),
                 times_played=standing.plays,
-                comparisons_made=comparisons_made[game.id],
-                reports_filed=reports_filed[game.id],
-                reports_received=reports_received[game.id],
-                admin=bool(profile and profile.email in admin_emails),
+                comparisons_made=comparisons_made[player_id],
+                reports_filed=reports_filed[player_id],
+                reports_received=reports_received[player_id],
+                admin=player_id in teachers
+                or bool(
+                    profile
+                    and profile.email
+                    and profile.email.casefold() in teachers_known
+                ),
+                published=player_id in published,
             )
         )
 
