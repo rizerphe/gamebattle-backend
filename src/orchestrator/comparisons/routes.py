@@ -79,10 +79,12 @@ async def list_comparisons(
 
 @router.post("/comparisons", status_code=201)
 async def start_comparison(
-    comparisons: ComparisonsDep, owner: Owner, _compare: CompareRequired, response: Response
+    comparisons: ComparisonsDep, caller: CallerDep, _compare: CompareRequired, response: Response
 ) -> ComparisonView:
     try:
-        comparison, created = await comparisons.start(owner)
+        comparison, created = await comparisons.start(
+            caller.owner, "teacher" if caller.admin else "student"
+        )
     except Unavailable as error:
         raise HTTPException(409, error.message) from error
     except TooManySessions as error:
@@ -133,7 +135,7 @@ async def report(
     side: Side,
     body: FileReport,
     comparisons: ComparisonsDep,
-    owner: Owner,
+    caller: CallerDep,
     _compare: CompareRequired,
 ) -> ComparisonView:
     reason = body.reason.strip()
@@ -141,7 +143,13 @@ async def report(
         raise HTTPException(400, "invalid report reason")
     try:
         comparison = await comparisons.report(
-            owner, comparison_id, side, body.short_reason, reason, body.keep_playing
+            caller.owner,
+            comparison_id,
+            side,
+            body.short_reason,
+            reason,
+            body.keep_playing,
+            "teacher" if caller.admin else "student",
         )
     except AlreadyRated as error:
         raise HTTPException(409, "comparison already rated") from error

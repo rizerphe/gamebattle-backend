@@ -91,8 +91,12 @@ class Comparisons:
         self.fairness = fairness
         self._rebuild_lock = asyncio.Lock()
 
-    async def start(self, owner: str) -> tuple[Comparison, bool]:
-        """The caller's open comparison, or a new one. The bool is True when created."""
+    async def start(self, owner: str, role: Role = "student") -> tuple[Comparison, bool]:
+        """The caller's open comparison, or a new one. The bool is True when created.
+
+        Pairing looks only at ``role``'s Elo and plays, so teachers are steered
+        to the games teachers have rated least.
+        """
 
         player = self.store.player(owner)
         existing = await self.records.open_for(player.id)
@@ -102,10 +106,25 @@ class Comparisons:
         await self.sessions.close_kind(owner, "comparison", "a new comparison started")
         broken: set[UUID] = set()
         while True:
-            candidates = await self._candidates(player.id, exclude=broken, minimum=2)
-            if len(candidates) < 2:
-                raise Unavailable("no games to compare")
-            left, right = choose_pair(candidates, self.rng)
+            unseen = await self._pool(
+                player.id, broken, await self.records.assigned_games(player.id), role
+            )
+            if len(unseen) >= 2:
+                left, right = choose_pair(unseen, self.rng)
+            else:
+                # Too few unseen games for a pair: keep the unseen one (if any)
+                # and pair it with the best opponent among every other game.
+                everything = await self._pool(player.id, broken, set(), role)
+                if len(everything) < 2:
+                    raise Unavailable("no games to compare")
+                if unseen:
+                    others = [game for game in everything if game.id != unseen[0].id]
+                    other = choose_opponent(unseen[0], others, self.rng)
+                    left, right = (
+                        (unseen[0], other) if unseen[0].id < other.id else (other, unseen[0])
+                    )
+                else:
+                    left, right = choose_pair(everything, self.rng)
             snapshots = await asyncio.gather(
                 self.store.runnable_snapshot(left.id),
                 self.store.runnable_snapshot(right.id),
@@ -171,6 +190,7 @@ class Comparisons:
         short_reason: ReportReason,
         reason: str,
         keep_playing: bool = False,
+        role: Role = "student",
     ) -> Comparison:
         """Report the side's game, then replace it unless the player keeps playing.
 
@@ -186,7 +206,7 @@ class Comparisons:
         if keep_playing:
             return await self.observe(comparison)
         other = await self._session(comparison.sessions[1 - side][-1])
-        replacement = await self._replacement(comparison.player, other.game, previous.game)
+        replacement = await self._replacement(comparison.player, other.game, previous.game, role)
         if replacement is None:
             return await self.observe(comparison)
         launched = await self.sessions.launch(
@@ -500,30 +520,35 @@ class Comparisons:
         return comparison
 
     async def _candidates(
-        self, player: UUID, exclude: set[UUID], *, minimum: int
+        self, player: UUID, exclude: set[UUID], *, minimum: int, role: Role
     ) -> list[RatedGame]:
-        """Unseen games, or every game once the player has seen too many to fill ``minimum``."""
+        """Unseen games, or every game once the player has seen too many to fill ``minimum``.
 
-        unseen = await self._pool(player, exclude, await self.records.assigned_games(player))
+        ``start`` handles its own fallback so a lone unseen game stays in the pair.
+        """
+
+        unseen = await self._pool(
+            player, exclude, await self.records.assigned_games(player), role
+        )
         if len(unseen) >= minimum:
             return unseen
-        return await self._pool(player, exclude, set())
+        return await self._pool(player, exclude, set(), role)
 
     async def _pool(
-        self, player: UUID, exclude: set[UUID], seen: set[UUID]
+        self, player: UUID, exclude: set[UUID], seen: set[UUID], role: Role
     ) -> list[RatedGame]:
         ids = await self.store.published_game_ids(seen | exclude | {player})
         table = await self.ratings.all()
-        return [_rated_game(game_id, table.get(game_id)) for game_id in ids]
+        return [_rated_game(game_id, table.get(game_id), role) for game_id in ids]
 
     async def _replacement(
-        self, player: UUID, other: UUID, reported: UUID
+        self, player: UUID, other: UUID, reported: UUID, role: Role
     ) -> RatedGame | None:
-        current = _rated_game(other, await self.ratings.get(other))
+        current = _rated_game(other, await self.ratings.get(other), role)
         broken: set[UUID] = set()
         while True:
             candidates = await self._candidates(
-                player, exclude={other, reported} | broken, minimum=1
+                player, exclude={other, reported} | broken, minimum=1, role=role
             )
             if not candidates:
                 return None
@@ -558,21 +583,13 @@ def _activity_phase(
     return "running"
 
 
-def _rated_game(game_id: UUID, standing: GameStanding | None) -> RatedGame:
-    """Pairing sees one Elo per game: the mean of its role Elos, with all plays counted."""
+def _rated_game(game_id: UUID, standing: GameStanding | None, role: Role) -> RatedGame:
+    """Pairing sees the Elo and plays of the voter's own role only."""
 
-    entries = (
-        [s for s in (standing.teacher, standing.student) if s is not None]
-        if standing
-        else []
-    )
-    if not entries:
+    own = standing.of(role) if standing else None
+    if own is None:
         return RatedGame(game_id, INITIAL_ELO, 0)
-    return RatedGame(
-        game_id,
-        sum(s.elo for s in entries) / len(entries),
-        sum(s.plays for s in entries),
-    )
+    return RatedGame(game_id, own.elo, own.plays)
 
 
 def rating_counts(

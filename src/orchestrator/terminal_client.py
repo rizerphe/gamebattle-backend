@@ -61,6 +61,8 @@ class Terminals(Protocol):
 
     async def recording(self, terminal_id: str, at: float) -> RecordingChunk: ...
 
+    async def duration(self, terminal_id: str) -> float: ...
+
     async def events(self, terminal_id: str) -> list[TerminalEvent]: ...
 
     async def transcript(self, terminal_id: str, tail: int) -> Transcript: ...
@@ -170,6 +172,16 @@ class TerminalClient:
             ],
             next=body["next"],
         )
+
+    async def duration(self, terminal_id: str) -> float:
+        """Elapsed time of the last event, from the session summary (no log download)."""
+
+        response = await self._http.get(
+            f"{self._base}/sessions/{terminal_id}",
+            headers=self._headers,
+        )
+        self._raise_for_status(response)
+        return float(response.json().get("duration", 0.0))
 
     async def events(self, terminal_id: str) -> list[TerminalEvent]:
         response = await self._http.get(

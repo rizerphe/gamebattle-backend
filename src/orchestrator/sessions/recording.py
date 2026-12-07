@@ -9,8 +9,7 @@ from orchestrator.terminal_client import Terminals
 
 
 async def recording_seconds(terminals: Terminals, session: Session) -> float:
-    events = await terminals.events(str(session.id))
-    return max((event.elapsed for event in events), default=0.0)
+    return await terminals.duration(str(session.id))
 
 
 async def enrich_session(terminals: Terminals, session: Session) -> Session:
