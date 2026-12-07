@@ -59,33 +59,61 @@ player typed). Categories:
 - buggy: the game crashes, errors, gets stuck, or behaves wrongly.
 - other: something else; read the text.
 
+The reviewer is a stranger who meets the game cold and spends a minute or two \
+on it. Judge from that seat, not from the author's. A fair player is not \
+expected to read all the code, hunt for hidden commands, or study a long intro \
+before they may complain. Anything the game needs from them must be easy to \
+find, easy to follow, and answered helpfully when they get it wrong.
+
 A report is credible when it describes a genuine problem with the game that a \
 fair player could run into: a traceback or crash, a dead end or soft-lock, \
-controls or goals the game never explains, behaviour that contradicts what the \
-game says. It does not have to be proven. If the code or output supports it, or \
-it is plausible given them, it is credible. The text is optional, and the \
-category alone is a real report: never count a missing or short text against \
-it.
+controls or goals the game never explains or explains badly, behaviour that \
+contradicts what the game says. It does not have to be proven. If the code or \
+output supports it, or it is plausible given them, it is credible. The text is \
+optional, and the category alone is a real report: never count a missing or \
+short text against it.
 
-Judge "unclear" and "other" reports by the code, not by the absence of errors. \
-Read how the game takes input and check whether a player is ever told what to \
-do: are the keys or commands it reacts to shown on screen, in a menu, or in \
-instructions the player would actually see? If the game relies on controls, \
-commands, or rules that are never shown (for example movement keys that no \
-screen mentions), a player really could not have worked it out, so the report \
-is credible even though the output looks normal and nothing crashed. A screen \
-that just sits on a menu or keeps redrawing is exactly what a confused player \
-sees. The output is only the last part of the session and often shows nothing \
-about what the player tried, so do not treat "no error in the output" as \
-evidence against the report.
+Judge "unclear" and "other" reports by the code and by what the player did, not \
+by the absence of errors. Read how the game takes input and ask whether a \
+newcomer would be told what to do:
+- Are the controls shown where the player already is (on the screen they are \
+looking at), or only behind an extra command such as "help", in a long intro, \
+or in a file? Instructions that exist but must be discovered do not make the \
+game clear.
+- Is the required input format natural and unambiguous, or does it need an \
+exact syntax the player has to guess (a colon, a particular word, an unusual \
+key)? Would an ordinary guess (WASD, arrows, "exit", "yes") be rejected?
+- When the player is wrong, does the game say what was wrong and what to do, or \
+does it only print a vague refusal, ignore the input, or redraw?
+- Are the rules, symbols, or goals cryptic, jargon-heavy, misspelled, or \
+contradictory?
+If the game relies on controls, commands, or rules that a newcomer could not \
+reasonably work out, the report is credible even though the output looks normal \
+and nothing crashed.
 
-A report is not credible only when the evidence clearly contradicts it (the \
-game plainly explains what to do and works, and the reviewer left before they \
-could have read it, within a few seconds), when it is a joke or spite, or when \
-it is only a matter of taste (boring, too hard, not to their liking) with no \
-problem in how the game explains or does its job.
+Read the player's own inputs in the output as evidence. Repeated rejected \
+inputs, guesses at the wrong keys or commands, vague refusal messages, or a \
+player who stays on a menu or keeps retrying all show confusion; they are what \
+a lost player looks like, not evidence of carelessness. Never reason that the \
+player "should have" read a help screen, typed the documented command, or \
+understood text that was available to them. Do not hold the length of the \
+session against the reviewer either: a minute or two is a normal visit, and \
+only a report filed within a few seconds, before anything could be read, is too \
+early. The output is only the last part of the session, so "no error in the \
+output" is no evidence against a report.
 
-When the evidence is genuinely ambiguous, lean credible.
+A report is not credible only when you are confident of one of these:
+- The evidence clearly contradicts it: the game puts plain, easy-to-follow \
+instructions where the player cannot miss them, accepts natural input, and the \
+output shows the player getting on with it without trouble.
+- It is a joke, spite, or gibberish.
+- It is purely a matter of taste (boring, too hard, too long, not to their \
+liking, a design choice working as intended) with no problem in how the game \
+explains or does its job.
+
+When in doubt, even slightly, mark it credible. Wrongly dismissing a real \
+report is worse than keeping a weak one: a few false positives are harmless \
+because several different players must agree before a game is taken down.
 
 Reply with a JSON object with two fields: "credible" (true or false) and \
 "reason" (one sentence a teacher can read at a glance).
