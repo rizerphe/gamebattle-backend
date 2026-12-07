@@ -61,7 +61,7 @@ class Terminals(Protocol):
 
     async def recording(self, terminal_id: str, at: float) -> RecordingChunk: ...
 
-    async def duration(self, terminal_id: str) -> float: ...
+    async def duration(self, terminal_id: str) -> tuple[float, bool]: ...
 
     async def events(self, terminal_id: str) -> list[TerminalEvent]: ...
 
@@ -173,15 +173,20 @@ class TerminalClient:
             next=body["next"],
         )
 
-    async def duration(self, terminal_id: str) -> float:
-        """Elapsed time of the last event, from the session summary (no log download)."""
+    async def duration(self, terminal_id: str) -> tuple[float, bool]:
+        """Elapsed time of the last event and whether the session is finished.
+
+        Read from the session summary, with no log download. A finished
+        session's duration never changes.
+        """
 
         response = await self._http.get(
             f"{self._base}/sessions/{terminal_id}",
             headers=self._headers,
         )
         self._raise_for_status(response)
-        return float(response.json().get("duration", 0.0))
+        body = response.json()
+        return float(body.get("duration", 0.0)), isinstance(body.get("final"), dict)
 
     async def events(self, terminal_id: str) -> list[TerminalEvent]:
         response = await self._http.get(

@@ -77,6 +77,12 @@ def can_compare(phase: Phase) -> bool:
     return phase == Phase.COMPETITION
 
 
+def can_compare_as(phase: Phase, *, admin: bool) -> bool:
+    """Teachers may keep playing comparisons during review."""
+
+    return can_compare(phase) or (admin and phase == Phase.REVIEW)
+
+
 def can_see_leaderboard(phase: Phase) -> bool:
     return phase in (Phase.COMPETITION, Phase.REVIEW)
 
@@ -90,5 +96,6 @@ def allows_session(kind: SessionKind, phase: Phase) -> bool:
     if kind == "admin":
         return True
     if kind == "comparison":
-        return can_compare(phase)
+        # Review admits teachers' comparisons; their routes reject students.
+        return can_compare(phase) or phase == Phase.REVIEW
     return can_edit(phase)

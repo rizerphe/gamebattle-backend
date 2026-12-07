@@ -24,7 +24,7 @@ async def close_for_phase(
     state: PhaseState, sessions: Sessions, comparisons: Comparisons
 ) -> None:
     await sessions.close_where(lambda kind: models.allows_session(kind, state.phase))
-    if not models.can_compare(state.phase):
+    if not models.can_compare(state.phase) and state.phase != models.Phase.REVIEW:
         await comparisons.abandon_open()
 
 
