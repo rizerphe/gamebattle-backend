@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from orchestrator.avatars.metadata import record_firebase_photo
-from orchestrator.comparisons.mongo import MongoComparisons, MongoRatings
-from orchestrator.comparisons.scoring import GameStanding, Standings, combined_scores
+from orchestrator.comparisons.models import RankedGame
+from orchestrator.comparisons.mongo import MongoComparisons
 from orchestrator.reports.mongo import MongoReports
 from orchestrator.files.models import GameFile
 from orchestrator.store import Store
@@ -63,6 +63,7 @@ class AdminStudent:
     photo: str | None
     teacher_elo: float | None
     student_elo: float | None
+    score: float | None
     place: int | None
     times_played: int
     comparisons_made: int
@@ -240,17 +241,18 @@ async def lookup_students(
 async def admin_students(
     store: Store,
     users: UserDirectory,
+    ranking: Sequence[RankedGame],
     admin_emails: frozenset[str] = frozenset(),
-    standings: Standings | None = None,
 ) -> list[AdminStudent]:
     games = await store.list_games()
     comparisons = await MongoComparisons(store.db).list_all()
     reports = await MongoReports(store.db).all()
-    ratings = standings if standings is not None else await MongoRatings(store.db).all()
 
     comparisons_made: dict[UUID, int] = defaultdict(int)
     teachers: set[UUID] = set()
     participants: dict[UUID, str | None] = {game.id: game.name for game in games}
+    for row in ranking:
+        participants[row.game_id] = row.name
     for comparison in comparisons:
         participants.setdefault(comparison.player, None)
         if comparison.voter_role == "teacher":
@@ -279,17 +281,12 @@ async def admin_students(
     found = await lookup_students(store, users, list(participants))
     profiles = {profile.id: profile for profile in found}
 
-    scores = combined_scores(
-        {g: s.teacher for g, s in ratings.items() if s.teacher is not None},
-        {g: s.student for g, s in ratings.items() if s.student is not None},
-    )
-    ranked = sorted(scores, key=lambda game_id: (-scores[game_id], str(game_id)))
-    places = {game_id: index for index, game_id in enumerate(ranked, start=1)}
+    by_game = {row.game_id: row for row in ranking}
 
     rows: list[AdminStudent] = []
     for player_id, name in participants.items():
         profile = profiles.get(player_id)
-        standing = ratings.get(player_id, GameStanding())
+        ranked = by_game.get(player_id)
         rows.append(
             AdminStudent(
                 id=player_id,
@@ -297,10 +294,11 @@ async def admin_students(
                 email=profile.email if profile else None,
                 username=profile.username if profile else None,
                 photo=profile.photo if profile else None,
-                teacher_elo=standing.teacher.elo if standing.teacher else None,
-                student_elo=standing.student.elo if standing.student else None,
-                place=places.get(player_id),
-                times_played=standing.plays,
+                teacher_elo=ranked.teacher_elo if ranked else None,
+                student_elo=ranked.student_elo if ranked else None,
+                score=ranked.score if ranked else None,
+                place=ranked.place if ranked else None,
+                times_played=ranked.teacher_plays + ranked.student_plays if ranked else 0,
                 comparisons_made=comparisons_made[player_id],
                 reports_filed=reports_filed[player_id],
                 reports_received=reports_received[player_id],

@@ -27,8 +27,8 @@ async def list_admin_students(
         rows = await admin_students(
             store,
             get_users(request),
+            await comparisons.ranking(),
             request.app.state.settings.admin_emails,
-            await comparisons.standings(),
         )
     except FirebaseUnavailable as error:
         raise HTTPException(502, "could not reach firebase") from error
